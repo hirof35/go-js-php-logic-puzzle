@@ -1,0 +1,143 @@
+<!-- index.html -->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Dynamic Logic Matrix</title>
+    <style>
+        body { font-family: 'Courier New', monospace; background: #0d0e12; color: #51b7c4; text-align: center; margin: 0; padding: 20px; }
+        .wrapper { max-width: 800px; margin: 0 auto; background: #14161d; padding: 20px; border-radius: 12px; border: 1px solid #222531; }
+        .header-panel { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px dashed #222531; padding-bottom: 15px; margin-bottom: 20px; }
+        .stage-selector select { background: #1a1d26; color: #51b7c4; border: 1px solid #3b4252; padding: 8px; border-radius: 4px; font-weight: bold; }
+        .controls { display: flex; justify-content: center; gap: 30px; margin-bottom: 25px; }
+        .btn { background: #1a1d26; border: 1px solid #3b4252; color: #8892b0; padding: 12px 24px; font-size: 15px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        .btn.active { background: #102a28; border-color: #00ffaa; color: #00ffaa; box-shadow: 0 0 10px rgba(0,255,170,0.2); }
+        canvas { background: #090a0f; border-radius: 8px; border: 1px solid #1f2330; }
+        .status-bar { margin-top: 20px; font-size: 18px; font-weight: bold; color: #ff5555; }
+        .status-bar.clear { color: #00ffaa; animation: glow 1s infinite alternate; }
+        @keyframes glow { from { text-shadow: 0 0 5px #00ffaa; } to { text-shadow: 0 0 15px #00ffaa; } }
+    </style>
+</head>
+<body>
+
+<div class="wrapper">
+    <div class="header-panel">
+        <div>STAGE: <span id="stageTitle" style="color: #fff;">Loading...</span></div>
+        <div class="stage-selector">
+            <select id="stageSelect" onchange="changeStage(this.value)">
+                <option value="1">Stage 1: AND</option>
+                <option value="2">Stage 2: OR</option>
+                <option value="3">Stage 3: AND_NOT</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="btnA" class="btn">INPUT A</button>
+        <button id="btnB" class="btn">INPUT B</button>
+    </div>
+
+    <canvas id="canvas" width="740" height="260"></canvas>
+    <div id="status" class="status-bar">CONNECTING TO MATRIX...</div>
+</div>
+
+<script>
+    const ws = new WebSocket(`ws://127.0.0.1:8085/ws`);
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    
+    let state = { stageId: 1, stageName: "", gateType: "AND", inputA: false, inputB: false, output: false };
+
+    ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'UPDATE') {
+            state = msg.state;
+            document.getElementById('stageTitle').innerText = state.stageName;
+            document.getElementById('stageSelect').value = state.stageId;
+            document.getElementById('btnA').className = `btn ${state.inputA ? 'active' : ''}`;
+            document.getElementById('btnB').className = `btn ${state.inputB ? 'active' : ''}`;
+            
+            const statusEl = document.getElementById('status');
+            if (state.output) {
+                statusEl.innerText = "⚡ SYSTEM OPERATIONAL: GATE PASSED ⚡";
+                statusEl.className = "status-bar clear";
+            } else {
+                statusEl.innerText = "❌ CIRCUIT BLOCKED: LOGIC MISMATCH";
+                statusEl.className = "status-bar";
+            }
+            renderCircuit();
+        }
+    };
+
+    document.getElementById('btnA').onclick = () => ws.send(JSON.stringify({ type: 'TOGGLE_A', value: !state.inputA }));
+    document.getElementById('btnB').onclick = () => ws.send(JSON.stringify({ type: 'TOGGLE_B', value: !state.inputB }));
+    
+    function changeStage(val) {
+        ws.send(JSON.stringify({ type: 'CHANGE_STAGE', stageId: parseInt(val) }));
+    }
+
+    function renderCircuit() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.lineWidth = 4;
+
+        const pColor = (v) => v ? '#00ffaa' : '#331a24'; // 通電ライン / 停止ライン
+
+        // 入力ノード A & B の描画
+        drawNode(60, 70, "IN_A", state.inputA);
+        drawNode(60, 190, "IN_B", state.inputB);
+
+        // 🔽 【修正】STAGE 3 (AND_NOT) の場合の配線とゲート描画
+        if (state.gateType === "AND_NOT") {
+            // 1. IN_A から メインゲート(AND) への直線配線
+            drawWire(100, 70, 340, 70, pColor(state.inputA));
+
+            // 2. IN_B から NOTゲート への配線
+            drawWire(100, 190, 180, 190, pColor(state.inputB));
+
+            // 3. NOTゲートの描画（入力BがOFFのとき、NOTの出力はONになる）
+            const notOutput = !state.inputB;
+            drawGate(180, 165, "NOT", notOutput, 60, 5); // 高さを調整して小さめのNOTゲートに
+
+            // 4. NOTゲート から メインゲート(AND) への配線
+            drawWire(240, 190, 340, 190, pColor(notOutput));
+
+            // 5. メインゲート(AND) の描画
+            drawGate(340, 50, "AND", state.output, 100, 160);
+
+        } else {
+            // 🔽 STAGE 1 (AND) や STAGE 2 (OR) の通常描画
+            drawWire(100, 70, 320, 70, pColor(state.inputA));
+            drawWire(100, 190, 320, 190, pColor(state.inputB));
+            drawGate(320, 50, state.gateType, state.output, 100, 160);
+        }
+
+        // 最終出力ラインとゴールノード
+        drawWire(440, 130, 620, 130, pColor(state.output));
+        drawNode(620, 130, "OUT", state.output);
+    }
+
+    function drawNode(x, y, label, active) {
+        ctx.fillStyle = active ? '#00ffaa' : '#1f2330';
+        ctx.beginPath(); ctx.arc(x, y, 16, 0, Math.PI*2); ctx.fill();
+        ctx.strokeStyle = active ? '#00ffaa' : '#3b4252';
+        ctx.stroke();
+        ctx.fillStyle = '#8892b0'; ctx.font = '11px monospace';
+        ctx.fillText(label, x - 18, y - 24);
+    }
+
+    function drawGate(x, y, type, active, w = 60, h = 50) {
+        ctx.fillStyle = '#14161d';
+        ctx.strokeStyle = active ? '#00ffaa' : '#ff3366';
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+        ctx.fillStyle = '#fff'; ctx.font = '13px monospace';
+        ctx.fillText(type, x + (w/2) - (ctx.measureText(type).width / 2), y + (h/2) + 5);
+    }
+
+    function drawWire(x1, y1, x2, y2, color) {
+        ctx.strokeStyle = color;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+</script>
+</body>
+</html>
